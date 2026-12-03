@@ -2,6 +2,8 @@
 
 > 402-mcp is an MCP server that gives AI agents economic agency: the ability to discover, pay for, and consume L402 and other Lightning or ecash payment-gated APIs without human registration, API keys, or middlemen. It speaks the L402 protocol natively, carries its own payment methods, and makes autonomous purchasing decisions within human-set safety limits.
 
+Needs: Node.js 22.13+. Internet and Nostr relays. A wallet (NWC Lightning, Cashu or LNURLcash) only to pay; discovery works without one. No account.
+
 402-mcp is protocol-loyal: it works with any L402-compliant server (toll-booth, Aperture, or any conforming implementation), not just a specific vendor's stack. Bonus features activate automatically when talking to a toll-booth server. Four payer methods are supported (NWC (Nostr Wallet Connect), Cashu ecash, LNURLcash bearer notes, and human-in-the-loop). For a Lightning invoice the first available one in that order pays, so the agent gets the most autonomous option configured; there is no fallback to the next if a payment fails.
 
 Agents can also discover paid APIs without knowing URLs upfront. The `l402-search` tool queries Nostr relays for kind 31402 service announcements, a decentralised registry of L402-enabled services. Discovered services may advertise multiple transport endpoints (clearnet HTTPS, Tor .onion, Handshake HNS domains). The agent automatically selects the best available transport and falls back through alternatives on connection failure, .onion endpoints need `TOR_PROXY` or `SOCKS_PROXY`; clearnet needs no configuration, and neither does HNS (`HNS_GATEWAY_URL` has a default), except under `SOCKS_PROXY`, which switches Handshake lookups off.

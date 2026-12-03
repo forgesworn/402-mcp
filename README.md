@@ -11,6 +11,8 @@
 
 L402 client MCP that gives AI agents economic agency. Discover, pay for, and consume Lightning and ecash payment-gated APIs within limits you set: no human registration, no API keys, no middlemen.
 
+**Needs:** Node.js 22.13+. Internet and Nostr relays. A wallet (NWC Lightning, Cashu or LNURLcash) only to pay; discovery works without one. No account.
+
 - **Discover** paid APIs on Nostr, no URLs needed upfront
 - **Auto-pay** with Lightning (NWC), Cashu ecash, LNURLcash bearer notes, or human QR fallback
 - **Credentials cached and encrypted** at rest (AES-256-GCM)
