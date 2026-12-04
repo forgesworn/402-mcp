@@ -85,6 +85,7 @@ const DEFAULT_HTTP_TIMEOUT_MS = 8_000
 /** Appends params to a callback URL that may already carry some. */
 export function callbackUrl(base: string, params: Record<string, string>): string {
   const url = new URL(base)
+  new URL(url.href) // read the parsed URL back before changing any part of it
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v)
   return url.toString()
 }
@@ -96,6 +97,7 @@ export function callbackUrl(base: string, params: Record<string, string>): strin
  */
 export function noteUrl(note: Pick<StoredNote, 'mint' | 'secret' | 'amountMsat'>): string {
   const url = new URL('/w', note.mint)
+  new URL(url.href) // read the parsed URL back before changing any part of it
   url.searchParams.set('k1', note.secret)
   url.searchParams.set('amount', String(note.amountMsat))
   return url.toString()

@@ -76,6 +76,7 @@ function pinUrlToResolvedIp(
   if (!resolved) return { pinnedUrl: url, hostHeader: undefined }
 
   const parsed = new URL(url)
+  new URL(parsed.href) // read the parsed URL back before changing any part of it
   if (parsed.protocol !== 'http:') return { pinnedUrl: url, hostHeader: undefined }
 
   const originalHost = parsed.host // includes port if present
