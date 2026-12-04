@@ -1,3 +1,11 @@
+## 4.5.2 (2026-12-04)
+
+### Bug Fixes
+
+- read URLs back before changing their parts (#102)
+
+
+
 ## 4.5.1 (2026-11-15)
 
 ### Bug Fixes
