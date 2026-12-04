@@ -45,6 +45,32 @@ describe('createResilientFetch', () => {
       expect(headers.get('Host')).toBe('example.com')
     })
 
+    it('refuses a URL that cannot be read back, before changing its hostname', async () => {
+      const RealURL = URL
+      const setHostname = vi.fn()
+      class StubURL extends RealURL {
+        constructor(input: string | URL, base?: string | URL) {
+          if (String(input).startsWith('unreadable-read-back:')) throw new TypeError('Invalid URL')
+          super(input, base)
+        }
+        override get href(): string {
+          return 'unreadable-read-back:' + super.href
+        }
+        override set hostname(value: string) { setHostname(value) }
+        override get hostname(): string { return super.hostname }
+      }
+      vi.stubGlobal('URL', StubURL)
+      try {
+        mockFetch.mockResolvedValue(new Response('ok', { status: 200 }))
+        const resilientFetch = createResilientFetch(mockFetch, { ssrfAllowPrivate: false, retries: 0 })
+        await expect(resilientFetch('http://unreadable.example/path')).rejects.toThrow()
+        expect(setHostname).not.toHaveBeenCalled()
+        expect(mockFetch).not.toHaveBeenCalled()
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
+
     it('pins HTTP URL to resolved IPv6 address', async () => {
       mockValidateUrl.mockResolvedValue({ address: '2606:2800:220:1:248:1893:25c8:1946', family: 6 })
       mockFetch.mockResolvedValue(new Response('ok', { status: 200 }))
