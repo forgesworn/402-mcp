@@ -1,3 +1,11 @@
+## 4.6.0 (2026-12-13)
+
+### Features
+
+- discover x402 and Cashu offers and validate MPP Lightning charges (#107)
+
+
+
 ## 4.5.2 (2026-12-04)
 
 ### Bug Fixes
