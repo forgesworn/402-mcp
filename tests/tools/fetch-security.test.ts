@@ -2,6 +2,11 @@ import { describe, it, expect, vi } from 'vitest'
 import { handleFetch, type FetchDeps } from '../../src/tools/fetch.js'
 import { SpendTracker } from '../../src/spend-tracker.js'
 import { ChallengeCache } from '../../src/l402/challenge-cache.js'
+import { bech32 } from '@scure/base'
+import { createHash } from 'node:crypto'
+import { parseIETFPaymentChallenge } from '../../src/ietf-payment/parse.js'
+import { buildIETFPaymentCredential } from '../../src/ietf-payment/credential.js'
+import { decodeBolt11 } from '../../src/l402/bolt11.js'
 
 function makeDeps(overrides: Partial<FetchDeps> = {}): FetchDeps {
   return {
@@ -513,7 +518,7 @@ describe('handleFetch security', () => {
     expect(deps.credentialStore.set).not.toHaveBeenCalled()
   })
 
-  it('overwrites user Authorization when L402 credentials exist', async () => {
+  it('keeps application Authorization available for a separate Payment challenge', async () => {
     const fetchMock = vi.fn().mockResolvedValue(mockResponse(200))
     const deps = makeDeps({
       fetchFn: fetchMock as unknown as typeof fetch,
@@ -531,6 +536,44 @@ describe('handleFetch security', () => {
     }, deps)
 
     const callHeaders = fetchMock.mock.calls[0][1].headers
-    expect(callHeaders['Authorization']).toBe('L402 bWFjMQ==:abcdef')
+    expect(callHeaders['Authorization']).toBe('Bearer my-api-key')
   })
+})
+
+
+describe('Lightning charge validation before paying', () => {
+  const preimage = 'ab'.repeat(32)
+  const paymentHash = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex')
+  function charge(change: Record<string, unknown> = {}, age = 0) {
+    const seconds = Math.floor(Date.now() / 1000) - age
+    const time = Array.from({ length: 7 }, (_, i) => Math.floor(seconds / 32 ** (6 - i)) % 32)
+    const words = [...time, 1, 1, 20, ...bech32.toWords(Buffer.from(paymentHash, 'hex')), ...Array(104).fill(0)]
+    const invoice = bech32.encode('lnbc100n', words, false)
+    const body = { amount: '10', currency: 'sat', methodDetails: { invoice, paymentHash, network: 'mainnet', ...change } }
+    const request = Buffer.from(JSON.stringify(body)).toString('base64url')
+    return 'Payment id="test", realm="api.test", method="lightning", intent="charge", header="Payment-Authorization", request="' + request + '"'
+  }
+  function makeChargeDeps(header: string) {
+    const fetchFn = vi.fn().mockResolvedValueOnce(mockResponse(402, { 'www-authenticate': header })).mockResolvedValueOnce(mockResponse(200))
+    const deps = makeDeps({
+      fetchFn, decodeBolt11, parseIETFPayment: parseIETFPaymentChallenge, buildIETFCredential: buildIETFPaymentCredential,
+      isIETFPayment: () => true, payInvoice: vi.fn().mockResolvedValue({ paid: true, method: 'nwc', preimage }),
+    })
+    return { deps, fetchFn }
+  }
+  const args = { url: 'https://api.test/data', autoPay: true, headers: { authorization: 'Bearer test' } }
+  it('keeps the bearer token, echoes the selected field and disables proof retries', async () => {
+    const { deps, fetchFn } = makeChargeDeps(charge())
+    await handleFetch(args, deps)
+    expect(deps.payInvoice).toHaveBeenCalledOnce()
+    expect(fetchFn.mock.calls[1][1].headers).toEqual({ authorization: 'Bearer test', 'Payment-Authorization': expect.stringMatching(/^Payment /) })
+    expect(fetchFn.mock.calls[1][2]).toEqual({ retries: 0 })
+  })
+  it.each([charge({ network: 'regtest' }), charge({ paymentHash: 'f'.repeat(64) }), charge({}, 3700),
+    charge() + ', expires="2020-01-01T00:00:00Z"', charge().replace('header="Payment-Authorization", ', '')])(
+    'refuses an unsafe charge before contacting a wallet', async header => {
+      const { deps } = makeChargeDeps(header)
+      expect((await handleFetch(args, deps)).isError).toBe(true)
+      expect(deps.payInvoice).not.toHaveBeenCalled()
+    })
 })

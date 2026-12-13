@@ -11,7 +11,7 @@ import type { WalletMethod } from '../wallet/types.js'
 import type { X402Challenge } from '../x402/parse.js'
 import type { XCashuChallenge } from '../xcashu/parse.js'
 import type { LnurlcashChallenge } from '../xlnurlcash/parse.js'
-import type { IETFPaymentChallenge } from '../ietf-payment/parse.js'
+import { chargeExpiresAt, type IETFPaymentChallenge } from '../ietf-payment/parse.js'
 import type { PendingPayment } from '../store/pending-payments.js'
 import { safeErrorMessage } from './safe-error.js'
 import { filterResponseHeaders } from './safe-headers.js'
@@ -44,8 +44,8 @@ export interface FetchDeps {
   walletMethod: () => WalletMethod | undefined
   /** Detects x402 challenge from response headers. */
   isX402: (headers: Headers) => boolean
-  /** Parses x402 challenge details from the response body. */
-  parseX402: (body: unknown) => X402Challenge | null
+  /** Parse the v2 header or the legacy JSON body. */
+  parseX402: (body: unknown, headers?: Headers) => X402Challenge | null
   /** Formats x402 challenge as a payment request for the agent. */
   formatX402: (challenge: X402Challenge) => { json: Record<string, unknown>; message: string }
   /** Detects lnurlcash challenge from response headers. */
@@ -189,14 +189,15 @@ export async function handleFetch(
   // Copy user headers, stripping dangerous hop-by-hop/security-sensitive ones
   if (args.headers) {
     for (const [k, v] of Object.entries(args.headers)) {
-      if (!BLOCKED_HEADERS.has(k.toLowerCase())) {
+      if (!BLOCKED_HEADERS.has(k.toLowerCase()) && k.toLowerCase() !== 'payment-authorization') {
         reqHeaders[k] = v
       }
     }
   }
 
   // Step 1-2: Use stored credentials if available
-  if (cred) {
+  const hasAppAuth = Object.keys(reqHeaders).some(k => k.toLowerCase() === 'authorization')
+  if (cred && !hasAppAuth) {
     reqHeaders['Authorization'] = `L402 ${cred.macaroon}:${cred.preimage}`
     deps.credentialStore.updateLastUsed(credKey)
   }
@@ -364,12 +365,14 @@ export async function handleFetch(
       }
     }
 
-    // x402 challenge: on-chain stablecoin payment (human-in-the-loop)
+    // Display v2 when inspecting prices. With auto-pay, prefer a usable Lightning rail.
+    let v2Quote: Record<string, unknown> | undefined
     if (deps.isX402(response.headers)) {
-      const x402 = deps.parseX402(challengeBody)
+      const x402 = deps.parseX402(challengeBody, response.headers)
       if (x402) {
         const { json } = deps.formatX402(x402)
-        return {
+        if (x402.x402Version === 2 && args.autoPay) v2Quote = json
+        else return {
           content: [{
             type: 'text' as const,
             text: JSON.stringify(json, null, 2),
@@ -379,11 +382,21 @@ export async function handleFetch(
       // Header said x402 but body was unparseable — fall through to generic 402
     }
 
-    // IETF Payment challenge: Lightning via draft-ryan-httpauth-payment-01
+    // IETF Payment challenge: Lightning via draft-httpauth-payment-01
     const wwwAuth = response.headers.get('www-authenticate') ?? ''
     if (deps.isIETFPayment(response.headers)) {
       const ietfChallenge = deps.parseIETFPayment(wwwAuth)
+      if (ietfChallenge?.invalid || (ietfChallenge && !(chargeExpiresAt(ietfChallenge) > Date.now()))) {
+        return { content: [{ type: 'text' as const, text: JSON.stringify({
+          status: 402, protocol: 'ietf-payment', error: 'Invalid, expired or unsupported Lightning charge. No payment attempted.',
+        }) }], isError: true as const }
+      }
       if (ietfChallenge?.invoice && ietfChallenge.amountSats) {
+        if (hasAppAuth && !ietfChallenge.header) {
+          return { content: [{ type: 'text' as const, text: JSON.stringify({
+            status: 402, protocol: 'ietf-payment', error: 'Application authentication requires a separate Payment-Authorization challenge.',
+          }) }], isError: true as const }
+        }
         // The request's `amount` is only the server's claim; the invoice is
         // what gets paid. Price every check on the invoice itself, and refuse
         // a challenge whose claim and invoice disagree rather than pick one.
@@ -412,7 +425,8 @@ export async function handleFetch(
           }
         }
         ietfChallenge.paymentHash = ietfInvoice.paymentHash ?? undefined
-        const ietfAutoPay = args.autoPay ?? false
+        // A fallback URL may belong to a different origin. Never send it a payment proof.
+        const ietfAutoPay = !!args.autoPay && candidateOrigins.length === 1 && (!response.url || new URL(response.url).origin === origin)
         if (ietfAutoPay && ietfChallenge.amountSats <= autoPayCap) {
           const ietfWithinLimit = deps.spendTracker.tryRecord(ietfChallenge.amountSats, deps.maxSpendPerMinuteSats)
           if (ietfWithinLimit) {
@@ -445,13 +459,15 @@ export async function handleFetch(
             }
             const credential = deps.buildIETFCredential(ietfChallenge, ietfPayResult.preimage)
             const retryHeaders: Record<string, string> = { ...reqHeaders }
-            retryHeaders['Authorization'] = `Payment ${credential}`
+            if (ietfChallenge.header && !hasAppAuth) delete retryHeaders.Authorization
+            retryHeaders[ietfChallenge.header ?? 'Authorization'] = `Payment ${credential}`
 
-            const retryResponse = await doFetch(primaryUrl, {
+            // A charge is single-use. Do not retry the paid request on a second transport.
+            const retryResponse = await deps.fetchFn(primaryUrl, {
               method: args.method ?? 'GET',
               headers: retryHeaders,
               body: args.body,
-            })
+            }, { retries: 0 })
 
             const retryBody = await retryResponse.text()
             return {
@@ -494,6 +510,7 @@ export async function handleFetch(
     // L402 challenge: Lightning payment
     const authHeader = wwwAuth
     const challenge = deps.parseL402(authHeader)
+    if (!challenge && v2Quote) return { content: [{ type: 'text' as const, text: JSON.stringify(v2Quote) }] }
 
     const decoded = challenge ? deps.decodeBolt11(challenge.invoice) : { costSats: null, paymentHash: null, expiry: 3600 }
     const serverInfo = deps.detectServer(response.headers, challengeBody)
@@ -504,7 +521,7 @@ export async function handleFetch(
     const tiers = challengeBody.tiers ?? challengeBody.credit_tiers ?? undefined
 
     // Step 3: Credits exhausted (had credentials but got 402)
-    const creditsExhausted = !!cred
+    const creditsExhausted = !!cred && !hasAppAuth
 
     // Delete stale credential so next request doesn't send it again
     if (creditsExhausted) {
@@ -518,7 +535,7 @@ export async function handleFetch(
     // otherwise tryRecord inflates the spend tracker and blocks legitimate payments.
     // For human wallets, allow re-purchase even when credits are exhausted —
     // the human decides whether to pay by scanning the QR code.
-    const shouldAttemptPay = (!creditsExhausted || isHumanWallet) && autoPay && challenge && decoded.costSats !== null && decoded.costSats <= autoPayCap
+    const shouldAttemptPay = !hasAppAuth && (!creditsExhausted || isHumanWallet) && autoPay && challenge && decoded.costSats !== null && decoded.costSats <= autoPayCap
     // Use tryRecord as the authoritative gate — atomically checks AND records
     // the spend before payment, closing the TOCTOU gap between check and pay.
     const withinSpendLimit = shouldAttemptPay && deps.spendTracker.tryRecord(decoded.costSats!, deps.maxSpendPerMinuteSats)
@@ -728,7 +745,7 @@ export function registerFetchTool(server: McpServer, deps: FetchDeps): void {
   server.registerTool(
     'l402-fetch',
     {
-      description: 'Fetch a URL, paying its HTTP 402 challenge (L402, IETF Payment, Cashu or LNURLcash) when autoPay is true and the price is within MAX_AUTO_PAY_SATS, maxCostSats and the spend limits. Reuses stored credentials. Without autoPay, a 402 comes back with its price and paymentHash so the user can decide; l402-pay can then pay it. For x402 services, which this server supports only in an experimental custom format, returns the payment details for the user to pay in their own wallet. Response bodies are marked as untrusted content. With widget hosts, call l402-fetch-preview first to show the price.',
+      description: 'Fetch a URL, paying its HTTP 402 challenge (L402, IETF Payment, Cashu or LNURLcash) when autoPay is true and the price is within MAX_AUTO_PAY_SATS, maxCostSats and the spend limits. Reuses stored credentials. Without autoPay, a 402 comes back with its price and paymentHash so the user can decide; l402-pay can then pay it. For x402 services, shows exact USDC v2 offers for review in an x402 wallet. Only the legacy custom format supports txHash retry. Response bodies are marked as untrusted content. With widget hosts, call l402-fetch-preview first to show the price.',
       annotations: { destructiveHint: true, openWorldHint: true },
       inputSchema: {
         paymentFlow: z.literal('wildbloom-checkout-v1').optional().describe('Pass the storage paymentFlow from search results; this unsupported flow is refused before network or wallet access.'),
@@ -739,7 +756,7 @@ export function registerFetchTool(server: McpServer, deps: FetchDeps): void {
         body: z.string().max(1_000_000).optional().describe('Request body (for POST/PUT)'),
         autoPay: z.boolean().optional().default(false).describe('Automatically pay if within MAX_AUTO_PAY_SATS budget'),
         pubkey: z.string().max(128).optional().describe('Service pubkey from l402-search results — used to share credentials across all transport URLs for the same service'),
-        txHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/).optional().describe('Transaction hash from a completed x402 on-chain payment. When provided, retries the request with X-Payment header for server verification.'),
+        txHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/).optional().describe('For the legacy custom format only. Never use a transaction hash for an x402 v2 offer.'),
         maxCostSats: z.number().int().nonnegative().optional().describe('Most this call may pay, in sats. Pass the price the user saw in l402-fetch-preview so a server cannot charge more than it showed. Lowers MAX_AUTO_PAY_SATS for this call; never raises it.'),
       },
     },

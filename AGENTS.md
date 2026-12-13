@@ -1,6 +1,6 @@
 # AGENTS.md - 402-mcp
 
-L402 client MCP: AI agents discover, pay for, and consume Lightning and ecash payment-gated APIs within human-set limits. x402 support is experimental and uses a custom format, not the x402 specification.
+L402 client MCP: AI agents discover, pay for, and consume Lightning and ecash payment-gated APIs within human-set limits. x402 v2 quotes are for review in an external signing wallet.
 
 ## Commands
 
@@ -68,7 +68,7 @@ src/
   ietf-payment/         # WWW-Authenticate: Payment challenges and credentials
   xcashu/               # X-Cashu (NUT-18) challenge parse and direct payment
   xlnurlcash/           # X-LNURLcash (LUD-25) challenge parse and bearer-note payment
-  x402/                 # Experimental custom x402 format (parse, payment details)
+  x402/                 # x402 v2 exact USDC quotes and legacy format (parse, payment details)
   widgets/              # MCP Apps widget HTML (built to src/widgets/dist by npm run build)
 tests/                  # Tests mirror src/ structure (tests/tools/, tests/wallet/, etc.)
   e2e/                  # Integration tests against in-process toll-booth
@@ -99,7 +99,7 @@ Tests live in `tests/` (NOT co-located with source). Each handler's `handle*` fu
 
 Two separate orders, do not conflate them:
 
-- **Challenge rail** (`handleFetch` in `src/tools/fetch.ts`), by the header the server sent: `X-LNURLcash`, then `X-Cashu`, then `X-Payment-Required: x402` (shown to the human, never paid), then `WWW-Authenticate: Payment`, then `WWW-Authenticate: L402`. LNURLcash and xCashu are paid straight from their own stores, not through the payer order below. If no note covers an LNURLcash price, the later rails are tried.
+- **Challenge rail** (`handleFetch` in `src/tools/fetch.ts`), by the header the server sent: `X-LNURLcash`, then `X-Cashu`, then `Payment-Required` or legacy `X-Payment-Required: x402` (shown to the human, never paid), then `WWW-Authenticate: Payment`, then `WWW-Authenticate: L402`. LNURLcash and xCashu are paid straight from their own stores, not through the payer order below. If no note covers an LNURLcash price, the later rails are tried.
 - **Payer for a Lightning invoice** (L402, IETF Payment, `l402-pay`, `l402-buy-credits`): `resolveWallet` returns the first available provider in the order NWC, Cashu, LNURLcash, human. NWC is available when configured; Cashu and LNURLcash when their store holds a balance. There is no fallback to the next payer when a payment fails. Human is last and always available, so it pays only when no other provider is available or `method: 'human'` is passed to `l402-pay` or `l402-buy-credits` (`l402-fetch` has no method override).
 
 ## Package exports

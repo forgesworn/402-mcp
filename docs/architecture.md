@@ -112,4 +112,4 @@ graph TD
 
 ## Challenge selection
 
-The payer order above applies to Lightning invoices only. `l402-fetch` first looks at which challenge the server sent, and checks them in this order: `X-LNURLcash`, `X-Cashu`, `X-Payment-Required: x402`, `WWW-Authenticate: Payment`, then `WWW-Authenticate: L402`. An LNURLcash note or an xCashu token is paid straight from its own store and does not go through the payer order. If no note covers an LNURLcash price, the later challenges in the same response are tried. x402 payment details are shown to the human and never paid autonomously.
+The payer order above applies to Lightning invoices only. `l402-fetch` first looks at which challenge the server sent, and checks them in this order: `X-LNURLcash`, `X-Cashu`, `Payment-Required` or legacy `X-Payment-Required: x402`, `WWW-Authenticate: Payment`, then `WWW-Authenticate: L402`. An LNURLcash note or an xCashu token is paid straight from its own store and does not go through the payer order. If no note covers an LNURLcash price, the later challenges in the same response are tried. x402 payment details are shown to the human and never paid autonomously.

@@ -121,6 +121,10 @@ function el(tag, attrs, ...children) {
     let hostname;
     try { hostname = new URL(item.endpoint).hostname; } catch { hostname = item.endpoint; }
 
+    if (item.protocol === "x402" && item.x402Version === 2) {
+      showMessage(item.message + " Receiver " + item.receiver + ". Contract " + item.assetAddress + ". Atomic amount " + item.amountAtomic + ".");
+      return;
+    }
     const isOnChain = item.protocol === "x402";
     const costDisplay = isOnChain
       ? "$" + (item.costUsd?.toFixed(2) ?? "?") + " " + (item.asset?.toUpperCase() ?? "")

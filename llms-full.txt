@@ -89,7 +89,7 @@ src/
     bolt11.ts              # Decode BOLT11 invoices (amount extraction)
     challenge-cache.ts     # Cache parsed challenges for l402-pay
   x402/
-    parse.ts               # Experimental custom x402 format: X-Payment-Required: x402 header, EVM challenge body
+    parse.ts               # x402 v2 exact USDC quotes and legacy format: X-Payment-Required: x402 header, EVM challenge body
     payment.ts             # Format payment request with EIP-681 deeplink for human payment
   xcashu/
     parse.ts               # Detect X-Cashu header; parse NUT-18 payment request
@@ -100,7 +100,7 @@ src/
                            #  conformance vectors; the older short form is still read)
     payment.ts             # Autonomous bearer-note payment: pick or split a note to the exact price
   ietf-payment/
-    parse.ts               # Detect/parse WWW-Authenticate: Payment challenges (draft-ryan-httpauth-payment-01)
+    parse.ts               # Detect/parse WWW-Authenticate: Payment challenges (draft-httpauth-payment-01)
     credential.ts          # Build Authorization: Payment base64url credential after Lightning payment
   store/
     credentials.ts         # Encrypted credential persistence (JSON)
@@ -176,7 +176,7 @@ The challenge is cached for a subsequent `l402-pay`. Only L402 challenges are re
 - `body` (string, optional): request body
 - `autoPay` (boolean, optional, default false): pay a challenge within the limits
 - `maxCostSats` (number, optional): most this call may pay; lowers `MAX_AUTO_PAY_SATS`, never raises it
-- `txHash` (string, optional): transaction hash for the experimental x402 format
+- `txHash` (string, optional): transaction hash for the legacy custom x402 format
 - `paymentFlow` (`"wildbloom-checkout-v1"`, optional): accepted only so that Wildbloom checkout can be refused; see the Wildbloom section
 
 There is no payment-method argument; the payer is chosen as described under Wallet Priority and Resolution.
@@ -365,15 +365,17 @@ The L402 protocol is an extension of HTTP 402 (Payment Required):
 
 ## Supported 402 Protocol Variants
 
-`l402-fetch` detects and handles four HTTP 402 challenge variants, plus an experimental x402 format. When a response carries several it checks them in this order and uses the first it can act on: LNURLcash, xCashu, x402, IETF Payment, L402. Every rail needs `autoPay: true` and a price within the limits.
+`l402-fetch` detects and handles five HTTP 402 challenge variants. When a response carries several it checks them in this order and uses the first it can act on: LNURLcash, xCashu, x402, IETF Payment, L402. Every rail needs `autoPay: true` and a price within the limits.
 
 | Protocol | Detection | Credential sent | Autonomous? |
 |----------|-----------|----------------|-------------|
 | **L402** | `WWW-Authenticate: L402 macaroon=…, invoice=…` | `Authorization: L402 <macaroon>:<preimage>` | Yes (any non-human payer) |
-| **IETF Payment** (`draft-ryan-httpauth-payment-01`) | `WWW-Authenticate: Payment id=… method=lightning …` | `Authorization: Payment <base64url-json>` | Yes (any non-human payer) |
+| **IETF Payment** (`draft-httpauth-payment-01`) | `WWW-Authenticate: Payment id=… method=lightning …` | `Authorization: Payment <base64url-json>` | Yes (any non-human payer) |
 | **LNURLcash** (LUD-25) | `X-LNURLcash: lnurlcashreq1<base64url>` | `X-LNURLcash: <bearer note URL>` | Yes (note store only) |
 | **xCashu** (NUT-18) | `X-Cashu: creqA<base64url>` | `X-Cashu: <cashuB-token>` | Yes (Cashu wallet only) |
-| **x402** (experimental, custom format) | `X-Payment-Required: x402` + JSON body | `X-Payment: <tx hash>` after the human pays | No: payment details shown to the human. Not the x402 specification, whose servers send a base64 `PAYMENT-REQUIRED` header |
+| **x402** | `Payment-Required` (v2 exact USDC on Base, Base Sepolia or Polygon) or custom `X-Payment-Required: x402` | External x402 signing wallet for v2. Only the old format supports `txHash` | No |
+
+For xCashu, `creqA` supports NUT-18 CBOR and earlier JSON offers. When auto-pay is enabled an x402 v2 quote defers to an available Lightning payment. Lightning charges check the invoice amount, hash, network and expiry before paying. A challenge with `header="Payment-Authorization"` preserves the API's existing `Authorization` value. Use one origin for automatic Lightning charges. Sessions and body digest challenges are unsupported.
 
 LNURLcash is checked before the others because a bearer note is already money in hand: the note URL goes straight into the retry header and the server settles it by rotating the note. If no note covers the price, or no note store is configured, the remaining challenges in the same response are tried. LNURLcash and xCashu are paid straight from their own stores and do not go through the payer order below. A note worth exactly the price is used as it is; otherwise one is split at the mint and the change stays in the store. The chosen note is held pending until the outcome is known, so nothing else can spend it in the meantime. xCashu uses coin selection via `wallet.send(amount, proofs, { includeFees: true })` and restores change proofs to the token store. IETF Payment decodes the base64url charge request to extract the BOLT11 invoice, then pays it through the payer order below and wraps the preimage in a JSON credential.
 
