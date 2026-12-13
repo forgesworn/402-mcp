@@ -27,6 +27,7 @@ export function isUsdStablecoin(asset: string): boolean {
 
 export interface X402Challenge {
   x402Version?: 2
+  bazaar?: boolean
   assetAddress?: string
   receiver: string
   network: string
@@ -56,6 +57,7 @@ function parseV2(encoded: string): X402Challenge | null {
   try {
     const wire = JSON.parse(Buffer.from(encoded, 'base64').toString()) as {
       x402Version?: unknown
+      extensions?: { bazaar?: { info?: unknown; schema?: unknown } }
       accepts?: Record<string, unknown>[]
     } | null
     if (wire?.x402Version !== 2 || !Array.isArray(wire.accepts)) return null
@@ -66,6 +68,7 @@ function parseV2(encoded: string): X402Challenge | null {
       if (typeof item.payTo !== 'string' || !ETH_ADDRESS_RE.test(item.payTo)) continue
       if (typeof item.amount !== 'string' || !/^[1-9][0-9]{0,15}$/.test(item.amount) || !Number.isSafeInteger(Number(item.amount))) continue
       return {
+        bazaar: !!(wire.extensions?.bazaar?.info && wire.extensions.bazaar.schema),
         x402Version: 2, receiver: item.payTo, network: item.network, asset: 'usdc', assetAddress,
         chainId: Number(item.network.slice(7)), amountSmallestUnit: BigInt(item.amount),
         amountUsd: Number(item.amount) / 1_000_000,

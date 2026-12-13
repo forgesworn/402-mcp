@@ -146,6 +146,8 @@ LNURLcash notes are not reported here.
 
 ### l402-discover
 
+For `l402-discover`, supply an endpoint URL to inspect all supported 402 offers or set `openApi: true` with a document URL to read advisory `x-payment-info` offers via GET. External references are never followed. Only L402 invoices are cached for `l402-pay`.
+
 **Purpose:** Probe an endpoint to discover pricing without paying.
 
 **Parameters:**

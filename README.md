@@ -258,6 +258,8 @@ One payer is chosen per payment and there is no fallback: if it fails, the failu
 | 4 | **IETF Payment** (`draft-httpauth-payment-01`) | `WWW-Authenticate: Payment` | Lightning invoice, paid by the payer order above |
 | 5 | **L402** | `WWW-Authenticate: L402` | Lightning invoice, paid by the payer order above |
 
+For `l402-discover`, supply an endpoint URL to inspect all supported 402 offers or set `openApi: true` with a document URL to read advisory `x-payment-info` offers via GET. External references are never followed. Only L402 invoices are cached for `l402-pay`.
+
 For xCashu, `creqA` supports NUT-18 CBOR and earlier JSON offers. When auto-pay is enabled an x402 v2 quote defers to an available Lightning payment. Lightning charges check the invoice amount, hash, network and expiry before paying. A challenge with `header="Payment-Authorization"` preserves the API's existing `Authorization` value. Use one origin for automatic Lightning charges. Sessions and body digest challenges are unsupported.
 
 LNURLcash is checked first because a bearer note is already money in hand, so paying one costs no Lightning hop and no swap at the mint: the note goes straight into the retry header and the server settles it. When the price does not match a note exactly, one is split at the mint and the change stays in the store. If no note covers it, or no note store is configured, the remaining challenges in the same response are tried as usual. The LNURLcash payer in the list above is a different path: it melts notes to pay a Lightning invoice.
