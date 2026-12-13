@@ -114,6 +114,8 @@ Introspect the agent's payment capabilities and current configuration. No argume
 
 ### `l402-discover`
 
+For `l402-discover`, supply an endpoint URL to inspect all supported 402 offers or set `openApi: true` with a document URL to read advisory `x-payment-info` offers via GET. External references are never followed. Only L402 invoices are cached for `l402-pay`.
+
 Probe an endpoint to discover its pricing without making a payment. Arguments: `url` (required), `method` (default `GET`). Returns `url`, `costSats`, `invoice`, `macaroon` and `paymentHash`, plus `server: "toll-booth"` and `creditTiers` when the server is a toll-booth instance (which enables extension tools). It reads L402 challenges only. Use this before committing to a purchase so the agent can reason about value.
 
 ### `l402-fetch-preview`
@@ -122,7 +124,7 @@ Show what an endpoint (or each of a service's transport URLs) costs without payi
 
 ### `l402-fetch`
 
-Make an HTTP request to an L402-protected endpoint. With `autoPay: true` it detects the 402, pays if the price is within `MAX_AUTO_PAY_SATS`, the optional per-call `maxCostSats` and the rolling spend caps, stores the credential, and retries. Without `autoPay` the challenge comes back with its price and `paymentHash`; a credential already stored for the server is sent either way. Arguments: `url` (required), `urls`, `pubkey`, `method` (default `GET`; also `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`), `headers` (object of strings), `body` (string), `autoPay` (default `false`), `maxCostSats`, `txHash` (x402 only), `paymentFlow` (refused, see Wildbloom below). There is no payment-method argument. Returns `status`, `headers`, `body` (wrapped in UNTRUSTED CONTENT markers), `creditsRemaining` and `satsPaid`, plus `paymentMethod` when an IETF Payment, LNURLcash or xCashu rail paid; an unpaid challenge returns `status: 402`, `costSats`, `invoice`, `paymentHash`, `creditsExhausted`, `tiers` when the server offers them, and `message`. This is the primary tool for consuming L402 APIs.
+Make an HTTP request to an L402-protected endpoint. With `autoPay: true` it detects the 402, pays if the price is within `MAX_AUTO_PAY_SATS`, the optional per-call `maxCostSats` and the rolling spend caps, stores the credential, and retries. Without `autoPay` the challenge comes back with its price and `paymentHash`; a credential already stored for the server is sent either way. Arguments: `url` (required), `urls`, `pubkey`, `method` (default `GET`; also `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`), `headers` (object of strings), `body` (string), `autoPay` (default `false`), `maxCostSats`, `txHash` (legacy x402 only), `paymentFlow` (refused, see Wildbloom below). There is no payment-method argument. Returns `status`, `headers`, `body` (wrapped in UNTRUSTED CONTENT markers), `creditsRemaining` and `satsPaid`, plus `paymentMethod` when an IETF Payment, LNURLcash or xCashu rail paid; an unpaid challenge returns `status: 402`, `costSats`, `invoice`, `paymentHash`, `creditsExhausted`, `tiers` when the server offers them, and `message`. This is the primary tool for consuming L402 APIs.
 
 ### `l402-pay`
 
@@ -180,13 +182,15 @@ For a Lightning invoice (an L402 or IETF Payment challenge, `l402-pay`, `l402-bu
 
 To use a specific payer the agent passes `method` to `l402-pay` or `l402-buy-credits` (`l402-fetch` has no such argument), or you configure only the methods you want available.
 
-`l402-fetch` handles four HTTP 402 challenge variants, plus an experimental x402 format. When a response carries several it checks them in this order and uses the first it can act on; every rail needs `autoPay: true` and a price within the limits:
+`l402-fetch` handles five HTTP 402 challenge variants. When a response carries several it checks them in this order and uses the first it can act on; every rail needs `autoPay: true` and a price within the limits:
 
 - **LNURLcash** (`X-LNURLcash: lnurlcashreq1…`, LUD-25): autonomous bearer-note payment taken from the note store, not routed through the payer order above; hands over a note worth exactly the price, splitting one at the mint if needed. Checked first because it costs no Lightning hop and no swap at the mint. If no note covers the price, or there is no note store, the remaining challenges are tried.
 - **xCashu** (`X-Cashu: creqA…`, NUT-18): autonomous ecash payment from the Cashu store, also outside the payer order; selects and sends the exact token amount without a Lightning round-trip.
-- **x402** (`X-Payment-Required: x402`), experimental: a custom format, not the x402 specification (whose servers send a base64 `PAYMENT-REQUIRED` header), so real x402 services are not supported. Payment details are shown to the human, who pays from their own wallet; nothing is paid autonomously.
-- **IETF Payment** (`WWW-Authenticate: Payment`, `draft-ryan-httpauth-payment-01`): alternative Lightning path, paid by the payer order above; builds a base64url credential after payment.
+- **x402** reads `Payment-Required` for exact USDC on Base, Base Sepolia or Polygon. Review the atomic amount in an x402 v2 signing wallet. No automatic stablecoin spending. Only the legacy custom format supports `txHash`.
+- **IETF Payment** (`WWW-Authenticate: Payment`, `draft-httpauth-payment-01`): alternative Lightning path, paid by the payer order above; builds a base64url credential after payment.
 - **L402** (`WWW-Authenticate: L402`): the primary protocol; Lightning invoice paid by the payer order above.
+
+For xCashu, `creqA` supports NUT-18 CBOR and earlier JSON offers. When auto-pay is enabled an x402 v2 quote defers to an available Lightning payment. Lightning charges check the invoice amount, hash, network and expiry before paying. A challenge with `header="Payment-Authorization"` preserves the API's existing `Authorization` value. Use one origin for automatic Lightning charges. Sessions and body digest challenges are unsupported.
 
 `l402-fetch-preview` checks in a different order (IETF Payment, L402, LNURLcash, xCashu, x402), so for a server that sends several at once its preview may name a different rail from the one `l402-fetch` uses.
 

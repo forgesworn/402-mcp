@@ -66,3 +66,24 @@ describe('handleDiscover', () => {
     expect(cache.get(HASH)?.macaroon).toBe('mac123')
   })
 })
+
+describe('discovery without a macaroon', () => {
+  it('shows the Cashu and LNURLcash prices on a mixed 402', async () => {
+    const note = Buffer.from(JSON.stringify({ a: 10, u: 'sat', m: ['mint.test'] })).toString('base64url')
+    const fetchFn = vi.fn().mockResolvedValue(new Response('', { status: 402, headers: {
+      'X-Cashu': 'creqAo2FhCmF1Y3NhdGFtgXFodHRwczovL21pbnQudGVzdA==', 'X-LNURLcash': 'lnurlcashreq1' + note,
+    } }))
+    const result = await handleDiscover({ url: 'https://api.test/' }, { fetchFn, cache: new ChallengeCache(), decodeBolt11: vi.fn() })
+    expect(JSON.parse(result.content[0].text).offers).toEqual([{ method: 'xcashu', costSats: 10 }, { method: 'lnurlcash', costSats: 10 }])
+  })
+  it('reads advisory MPP terms without following links or returning untrusted prose', async () => {
+    const offer = { amount: '10', method: 'lightning', currency: 'sat', intent: 'charge' }
+    const get = { 'x-payment-info': { offers: [{ ...offer, description: 'outside data' }, { amount: -1 }] } }
+    const spec = { openapi: '3.1.0', paths: { '/data': { get }, '/ref': { $ref: 'https://other.test/' } } }
+    const fetchFn = vi.fn().mockResolvedValue(Response.json(spec))
+    const args = { url: 'https://api.test/openapi.json', method: 'POST', openApi: true }
+    const result = await handleDiscover(args, { fetchFn, cache: new ChallengeCache(), decodeBolt11: vi.fn() })
+    expect(fetchFn).toHaveBeenCalledExactlyOnceWith(args.url, { method: 'GET' })
+    expect(JSON.parse(result.content[0].text)).toEqual({ advisory: true, truncated: false, operations: [{ method: 'GET', path: '/data', offers: [offer] }] })
+  })
+})

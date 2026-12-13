@@ -1,35 +1,30 @@
+import { decodePaymentRequest } from '@cashu/cashu-ts'
+
 export interface XCashuChallenge {
   amount: number
   unit: 'sat'
   mints: string[]
 }
 
-/** Detects whether a 402 response contains an xcashu challenge via the X-Cashu header. */
+/** NUT-24, using the NUT-18 creqA encoding. */
 export function isXCashuChallenge(headers: Headers): boolean {
-  const value = headers.get('x-cashu')
-  return !!value && value.startsWith('creqA')
+  return headers.get('x-cashu')?.startsWith('creqA') ?? false
 }
 
-/**
- * Parses an xcashu (NUT-18) payment request from the X-Cashu header value.
- * Format: creqA<base64url-json> where JSON is { a: number, u: string, m: string[] }
- * v1 only supports unit 'sat' — returns null for other units.
- */
 export function parseXCashuChallenge(header: string): XCashuChallenge | null {
-  if (!header.startsWith('creqA')) return null
-
+  if (header.length > 8192 || !/^creqA[A-Za-z0-9_-]+={0,2}$/.test(header)) return null
   try {
-    const b64 = header.slice(5)
-    const json = Buffer.from(b64, 'base64url').toString('utf-8')
-    const data = JSON.parse(json) as Record<string, unknown>
-
-    const amount = typeof data.a === 'number' && data.a > 0 ? data.a : null
-    const unit = data.u
-    const mints = Array.isArray(data.m) ? data.m.filter((m): m is string => typeof m === 'string') : null
-
-    if (amount === null || unit !== 'sat' || !mints || mints.length === 0) return null
-
-    return { amount, unit: 'sat', mints }
+    const bytes = Buffer.from(header.slice(5), 'base64url')
+    // Older booths sent JSON under the same prefix. Never reinterpret malformed CBOR as JSON.
+    const data = bytes[0] === 0x7b
+      ? JSON.parse(bytes.toString()) as Record<string, unknown>
+      : decodePaymentRequest(header).toRawRequest()
+    const { a: amount, u: unit, m: mints } = data
+    if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount <= 0 || unit !== 'sat') return null
+    if (!Array.isArray(mints) || !mints.length || !mints.every(m => typeof m === 'string' && m.length)) return null
+    // A direct bearer token cannot honour a spending condition or a different transport.
+    if (data.nut10 || data.t) return null
+    return { amount, unit, mints: mints as string[] }
   } catch {
     return null
   }

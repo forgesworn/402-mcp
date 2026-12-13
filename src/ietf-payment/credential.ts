@@ -1,5 +1,5 @@
 /**
- * IETF Payment credential builder (draft-ryan-httpauth-payment-01).
+ * IETF Payment credential builder (draft-httpauth-payment-01).
  *
  * After paying the Lightning invoice from a Payment challenge, builds the
  * `Authorization: Payment <base64url credential>` header for server verification.
@@ -26,6 +26,8 @@ export function buildIETFPaymentCredential(challenge: IETFPaymentChallenge, prei
       method: challenge.method,
       intent: challenge.intent,
       request: challenge.request,
+      ...(challenge.header && { header: challenge.header }),
+      ...(challenge.opaque !== undefined && { opaque: challenge.opaque }),
       ...(challenge.expires && { expires: challenge.expires }),
       ...(challenge.description && { description: challenge.description }),
     },

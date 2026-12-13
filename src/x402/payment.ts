@@ -9,6 +9,14 @@ export function formatX402PaymentRequest(challenge: X402Challenge): {
   message: string
 } {
   const asset = challenge.asset.toUpperCase()
+  if (challenge.x402Version === 2) {
+    const message = `This service requests ${challenge.amountUsd} USDC on ${challenge.network}. Use an x402 v2 wallet to review and sign the exact offer. A direct transfer will not unlock this request.`
+    return { message, json: {
+      status: 402, protocol: 'x402', x402Version: 2, receiver: challenge.receiver,
+      network: challenge.network, chainId: challenge.chainId, asset, assetAddress: challenge.assetAddress,
+      amountUsd: challenge.amountUsd, amountAtomic: challenge.amountSmallestUnit?.toString(), message,
+    } }
+  }
   // A USD price is a token amount only for a USD stablecoin. For anything
   // else say it is a dollar value, not a quantity of the asset.
   const price = isUsdStablecoin(challenge.asset)

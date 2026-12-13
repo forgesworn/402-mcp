@@ -6,7 +6,7 @@ import type { L402Challenge } from '../l402/parse.js'
 import type { X402Challenge } from '../x402/parse.js'
 import type { XCashuChallenge } from '../xcashu/parse.js'
 import type { LnurlcashChallenge } from '../xlnurlcash/parse.js'
-import type { IETFPaymentChallenge } from '../ietf-payment/parse.js'
+import { chargeExpiresAt, type IETFPaymentChallenge } from '../ietf-payment/parse.js'
 import type { ResilientFetchOptions } from '../fetch/resilient-fetch.js'
 import type { WalletMethod } from '../wallet/types.js'
 import { safeErrorMessage } from './safe-error.js'
@@ -22,7 +22,7 @@ export interface FetchPreviewDeps {
   decodeBolt11: (invoice: string) => { paymentHash: string | null; costSats: number | null; expiry: number }
   parseL402: (header: string) => L402Challenge | null
   isX402: (headers: Headers) => boolean
-  parseX402: (body: unknown) => X402Challenge | null
+  parseX402: (body: unknown, headers?: Headers) => X402Challenge | null
   isXCashu: (headers: Headers) => boolean
   parseXCashu: (header: string) => XCashuChallenge | null
   isLnurlcash: (headers: Headers) => boolean
@@ -82,20 +82,21 @@ export async function handleFetchPreview(
 
       const wwwAuth = response.headers.get('www-authenticate') ?? ''
 
-      // Priority: L402 > IETF Payment > lnurlcash > xcashu > x402
+      // Priority: IETF Payment > L402 > lnurlcash > xcashu > x402
       // (L402 is the most common in our ecosystem)
 
       // Try IETF Payment first (newer standard)
       if (deps.isIETFPayment(response.headers)) {
         const ietf = deps.parseIETFPayment(wwwAuth)
+        if (ietf?.invalid || (ietf && !(chargeExpiresAt(ietf) > Date.now()))) {
+          return { status: 'error' as const, endpoint: url, message: 'Invalid, expired or unsupported Lightning charge.' }
+        }
         if (ietf?.invoice && ietf.amountSats && ietf.paymentHash) {
           // Preview what the invoice charges, not what the server says it does.
           const invoice = deps.decodeBolt11(ietf.invoice)
           const matches = invoice.costSats === ietf.amountSats
             && invoice.paymentHash === ietf.paymentHash.toLowerCase()
-          const expiresAt = ietf.expires
-            ? new Date(ietf.expires).getTime()
-            : Date.now() + 3600_000
+          const expiresAt = Math.min(chargeExpiresAt(ietf), Date.now() + invoice.expiry * 1000)
 
           return {
             status: 'preview' as const,
@@ -183,7 +184,7 @@ export async function handleFetchPreview(
 
       // Try x402
       if (deps.isX402(response.headers)) {
-        const x402 = deps.parseX402(challengeBody)
+        const x402 = deps.parseX402(challengeBody, response.headers)
         if (x402) {
           return {
             status: 'preview' as const,
@@ -194,7 +195,10 @@ export async function handleFetchPreview(
             network: x402.network,
             asset: x402.asset,
             widgetHint: 'payment-confirmation',
-            message: `Payment of $${x402.amountUsd.toFixed(2)} ${x402.asset.toUpperCase()} required on ${x402.network}. Confirm to proceed.`,
+            ...(x402.x402Version && { x402Version: 2, amountAtomic: x402.amountSmallestUnit?.toString(), assetAddress: x402.assetAddress }),
+            message: x402.x402Version
+              ? `Review ${x402.amountUsd} USDC on ${x402.network} in an x402 v2 wallet. A direct transfer will not unlock this request.`
+              : `Payment of $${x402.amountUsd.toFixed(2)} ${x402.asset.toUpperCase()} required on ${x402.network}. Confirm to proceed.`,
           }
         }
       }
